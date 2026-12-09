@@ -1,0 +1,218 @@
+package com.chessrating.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chessrating.app.data.ChessGame
+import com.chessrating.app.ui.ChessRatingTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { ChessRatingTheme { ChessRatingApp() } }
+    }
+}
+
+@Composable
+private fun ChessRatingApp() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("chess_rating", 0) }
+    val game = remember { ChessGame() }
+    var revision by remember { mutableIntStateOf(0) }
+    var myRating by remember { mutableIntStateOf(prefs.getInt("my_rating", 1200)) }
+    var opponentRating by remember { mutableIntStateOf(prefs.getInt("opponent_rating", 1200)) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf("Игра") }
+    var showSettings by remember { mutableStateOf(false) }
+    val targets = remember(revision, selected) {
+        selected?.let(game::legalDestinations).orEmpty()
+    }
+
+    Scaffold(
+        containerColor = Color(0xFF101216),
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFF191D23)) {
+                listOf("Игра", "Статистика", "Профиль").forEach { label ->
+                    NavigationBarItem(
+                        selected = tab == label,
+                        onClick = { tab = label },
+                        icon = { Text(if (label == "Игра") "♟" else if (label == "Статистика") "▥" else "●") },
+                        label = { Text(label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF8DAAFF),
+                            selectedTextColor = Color(0xFF8DAAFF),
+                            indicatorColor = Color(0xFF293650),
+                            unselectedTextColor = Color(0xFF9AA2AE)
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        when (tab) {
+            "Игра" -> LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("CHESS RATING", color = Color(0xFF8DAAFF), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("Твоя шахматная арена", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = { showSettings = true }) { Text("⚙") }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RatingCard("ТВОЙ РЕЙТИНГ", myRating.toString(), Modifier.weight(1f))
+                        RatingCard("СОПЕРНИК", opponentRating.toString(), Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("Текущая партия", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(game.status, color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { game.reset(); selected = null; revision++ }) { Text("Новая партия") }
+                    }
+                }
+                item {
+                    ChessBoard(
+                        board = game.boardRows(),
+                        selected = selected,
+                        legalTargets = targets,
+                        onSquare = { square ->
+                            if (selected != null && square in targets) {
+                                game.play(selected!!, square)
+                                selected = null
+                                revision++
+                            } else if (game.hasCurrentSidePiece(square)) {
+                                selected = square
+                            } else selected = null
+                        }
+                    )
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("История ходов", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${game.moveCount} ходов", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            if (game.history.isEmpty()) Text("Сделай первый ход", color = Color(0xFF9AA2AE))
+                            game.history.takeLast(10).forEachIndexed { index, move ->
+                                Text("${game.history.size - minOf(10, game.history.size) + index + 1}. $move", color = Color.White, modifier = Modifier.padding(vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            "Статистика" -> Column(
+                Modifier.fillMaxSize().padding(padding).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Статистика", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                RatingCard("ЗАВЕРШЁННЫЕ ПАРТИИ", game.completedGames.toString(), Modifier.fillMaxWidth())
+                RatingCard("ТЕКУЩИЙ РЕЙТИНГ", myRating.toString(), Modifier.fillMaxWidth())
+                Text("Локальная статистика. Результаты будут расширены в следующих версиях.", color = Color(0xFF9AA2AE))
+            }
+            else -> Column(
+                Modifier.fillMaxSize().padding(padding).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Профиль", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                RatingCard("ЛИЧНЫЙ РЕЙТИНГ", myRating.toString(), Modifier.fillMaxWidth())
+                Button(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("Настроить рейтинги") }
+                Text("Приложение рассчитано на автономную работу.", color = Color(0xFF9AA2AE))
+            }
+        }
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = Color(0xFF20252D),
+            title = { Text("Рейтинги ELO", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Твой рейтинг: $myRating", color = Color.White)
+                    Slider(value = myRating.toFloat(), onValueChange = {
+                        myRating = it.toInt().coerceIn(100, 3000)
+                        prefs.edit().putInt("my_rating", myRating).apply()
+                    }, valueRange = 100f..3000f)
+                    Text("Рейтинг соперника: $opponentRating", color = Color.White)
+                    Slider(value = opponentRating.toFloat(), onValueChange = {
+                        opponentRating = it.toInt().coerceIn(100, 3000)
+                        prefs.edit().putInt("opponent_rating", opponentRating).apply()
+                    }, valueRange = 100f..3000f)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Готово") } }
+        )
+    }
+}
+
+@Composable
+private fun RatingCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2027)),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, color = Color(0xFF9AA2AE), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Spacer(Modifier.height(7.dp))
+            Text(value, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ChessBoard(
+    board: List<List<Pair<String, String>>>,
+    selected: String?,
+    legalTargets: Set<String>,
+    onSquare: (String) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().aspectRatio(1f).padding(2.dp)) {
+        board.forEachIndexed { rowIndex, row ->
+            Row(Modifier.weight(1f)) {
+                row.forEachIndexed { colIndex, (square, piece) ->
+                    val light = (rowIndex + colIndex) % 2 == 0
+                    val color = when {
+                        square == selected -> Color(0xFF7896D0)
+                        square in legalTargets -> if (light) Color(0xFFB8C99A) else Color(0xFF77966D)
+                        light -> Color(0xFFE7E6DF)
+                        else -> Color(0xFF78916F)
+                    }
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().background(color).clickable { onSquare(square) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(piece, fontSize = 29.sp, color = if (piece in listOf("♔","♕","♖","♗","♘","♙")) Color.White else Color(0xFF17191D))
+                        if (piece.isEmpty() && square in legalTargets) {
+                            Box(Modifier.size(10.dp).background(Color(0x88434B3E), RoundedCornerShape(50)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

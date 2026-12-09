@@ -1,0 +1,82 @@
+package com.chessrating.app.data
+
+import com.github.bhlangonijr.chesslib.Board
+import com.github.bhlangonijr.chesslib.Square
+
+/**
+ * Правила шахмат делегированы chesslib: легальные ходы, шах, мат,
+ * пат, рокировка, взятие на проходе и превращение пешки.
+ */
+class ChessGame {
+    private var board = Board()
+    val history = mutableListOf<String>()
+    var completedGames = 0
+        private set
+
+    val status: String
+        get() = when {
+            board.isMated() -> "Мат"
+            board.isStaleMate() -> "Пат"
+            board.isDraw() -> "Ничья"
+            board.getSideToMove().toString() == "WHITE" -> "Ход белых"
+            else -> "Ход чёрных"
+        }
+
+    val moveCount: Int get() = history.size
+    val isFinished: Boolean
+        get() = board.isMated() || board.isStaleMate() || board.isDraw()
+
+    fun reset() {
+        board = Board()
+        history.clear()
+    }
+
+    fun legalDestinations(from: String): Set<String> =
+        board.legalMoves()
+            .filter { it.from.toString() == from }
+            .map { it.to.toString() }
+            .toSet()
+
+    fun hasCurrentSidePiece(square: String): Boolean {
+        val piece = board.getPiece(Square.valueOf(square)).toString()
+        if (piece == "NONE") return false
+        val whiteToMove = board.getSideToMove().toString() == "WHITE"
+        return if (whiteToMove) piece.startsWith("WHITE_") else piece.startsWith("BLACK_")
+    }
+
+    fun play(from: String, to: String): Boolean {
+        val move = board.legalMoves().firstOrNull {
+            it.from.toString() == from && it.to.toString() == to
+        } ?: return false
+
+        val notation = "${move.from}-${move.to}"
+        if (!board.doMove(move)) return false
+        history.add(notation)
+        if (isFinished) completedGames++
+        return true
+    }
+
+    fun boardRows(): List<List<Pair<String, String>>> =
+        (7 downTo 0).map { rank ->
+            (0..7).map { file ->
+                val square = "${'A' + file}${rank + 1}"
+                square to glyph(board.getPiece(Square.valueOf(square)).toString())
+            }
+        }
+
+    private fun glyph(piece: String): String = when (piece) {
+        "WHITE_KING" -> "♔"
+        "WHITE_QUEEN" -> "♕"
+        "WHITE_ROOK" -> "♖"
+        "WHITE_BISHOP" -> "♗"
+        "WHITE_KNIGHT" -> "♘"
+        "WHITE_PAWN" -> "♙"
+        "BLACK_KING" -> "♚"
+        "BLACK_QUEEN" -> "♛"
+        "BLACK_ROOK" -> "♜"
+        "BLACK_BISHOP" -> "♝"
+        "BLACK_KNIGHT" -> "♞"
+        "BLACK_PAWN" -> "♟"
+        else -> ""
+    }
+}

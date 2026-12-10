@@ -72,6 +72,12 @@ private fun ChessRatingApp() {
     var gameHistory by remember {
         mutableStateOf(prefs.getString("game_history", "").orEmpty().split("\n").filter { it.isNotBlank() })
     }
+    // WHY: replay uses a separate board so opening an archived game never changes the live game.
+    val replayGame = remember { ChessGame() }
+    var replayEntry by remember { mutableStateOf<String?>(null) }
+    var replayMoves by remember { mutableStateOf<List<String>>(emptyList()) }
+    var replayPly by remember { mutableIntStateOf(0) }
+    var replayRevision by remember { mutableIntStateOf(0) }
     var resultProcessed by remember { mutableStateOf(game.isFinished) }
     val clockPresets = listOf("1+0", "3+2", "5+0", "10+0", "15+10")
     var clockPreset by remember { mutableStateOf(prefs.getString("clock_preset", "10+0") ?: "10+0") }
@@ -336,13 +342,22 @@ private fun ChessRatingApp() {
                 } else {
                     gameHistory.take(10).forEach { entry ->
                         val parts = entry.split("|", limit = 4)
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                replayEntry = entry
+                                replayMoves = parts.getOrElse(3) { "" }.split(",").filter { it.isNotBlank() }
+                                replayPly = replayMoves.size
+                                replayGame.restore(replayMoves, 0)
+                                replayRevision++
+                            },
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))
+                        ) {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(parts.getOrElse(1) { "Партия" }, color = Color.White, fontWeight = FontWeight.SemiBold)
                                     Text(parts.getOrElse(0) { "" }, color = Color(0xFF9AA2AE), fontSize = 11.sp)
                                 }
-                                Text("ELO: ${parts.getOrElse(2) { "0" }} · Ходов: ${parts.getOrElse(3) { "" }.split(",").filter { it.isNotBlank() }.size}", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                                Text("ELO: ${parts.getOrElse(2) { "0" }} · Ходов: ${replayMovesCount(parts.getOrElse(3) { "" })} · Нажми для просмотра", color = Color(0xFF9AA2AE), fontSize = 12.sp)
                             }
                         }
                     }
@@ -359,6 +374,67 @@ private fun ChessRatingApp() {
                 Text("Приложение рассчитано на автономную работу.", color = Color(0xFF9AA2AE))
             }
         }
+    }
+
+    if (replayEntry != null) {
+        val replayParts = replayEntry.orEmpty().split("|", limit = 4)
+        AlertDialog(
+            onDismissRequest = { replayEntry = null },
+            containerColor = Color(0xFF20252D),
+            title = {
+                Column {
+                    Text("Просмотр партии", color = Color.White)
+                    Text("${replayParts.getOrElse(1) { "" }} · ${replayParts.getOrElse(0) { "" }}", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                }
+            },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    key(replayRevision) {
+                        ChessBoard(
+                            board = replayGame.boardRows(),
+                            selected = null,
+                            legalTargets = emptySet(),
+                            onSquare = {}
+                        )
+                    }
+                    Text(
+                        if (replayPly == 0) "Начальная позиция" else "Полуход: $replayPly из ${replayMoves.size}",
+                        color = Color(0xFF9AA2AE),
+                        fontSize = 12.sp
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        OutlinedButton(
+                            onClick = {
+                                replayPly = (replayPly - 1).coerceAtLeast(0)
+                                replayGame.restore(replayMoves.take(replayPly), 0)
+                                replayRevision++
+                            },
+                            enabled = replayPly > 0
+                        ) { Text("← Назад") }
+                        Button(
+                            onClick = {
+                                replayPly = (replayPly + 1).coerceAtMost(replayMoves.size)
+                                replayGame.restore(replayMoves.take(replayPly), 0)
+                                replayRevision++
+                            },
+                            enabled = replayPly < replayMoves.size
+                        ) { Text("Вперёд →") }
+                    }
+                    Text(
+                        replayMoves.take(replayPly).takeLast(6).joinToString("  "),
+                        color = Color.White,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { replayEntry = null }) { Text("Закрыть") }
+            }
+        )
     }
 
     if (resultMessage != null) {
@@ -394,6 +470,9 @@ private fun ChessRatingApp() {
         )
     }
 }
+
+private fun replayMovesCount(encodedMoves: String): Int =
+    encodedMoves.split(",").count { it.isNotBlank() }
 
 @Composable
 private fun RatingCard(title: String, value: String, modifier: Modifier = Modifier) {

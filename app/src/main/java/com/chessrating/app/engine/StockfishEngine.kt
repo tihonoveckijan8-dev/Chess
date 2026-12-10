@@ -56,19 +56,19 @@ data class EngineAnalysis(val bestMove: String, val evaluation: String, val dept
         val input = writer ?: return null
         val output = reader ?: return null
 
-        input.write("setoption name Threads value 1\\n")
-        input.write("setoption name Hash value 64\\n")
+        input.write("setoption name Threads value 1\n")
+        input.write("setoption name Hash value 64\n")
         if (requestedElo < 1320) {
             val skill = (((requestedElo.coerceIn(100, 1319) - 100) / 1219.0) * 8.0).toInt()
-            input.write("setoption name UCI_LimitStrength value false\\n")
-            input.write("setoption name Skill Level value $skill\\n")
+            input.write("setoption name UCI_LimitStrength value false\n")
+            input.write("setoption name Skill Level value $skill\n")
         } else {
-            input.write("setoption name Skill Level value 20\\n")
-            input.write("setoption name UCI_LimitStrength value true\\n")
-            input.write("setoption name UCI_Elo value ${requestedElo.coerceIn(1320, 3000)}\\n")
+            input.write("setoption name Skill Level value 20\n")
+            input.write("setoption name UCI_LimitStrength value true\n")
+            input.write("setoption name UCI_Elo value ${requestedElo.coerceIn(1320, 3000)}\n")
         }
-        input.write("position fen $fen\\n")
-        input.write("go depth 14\\n")
+        input.write("position fen $fen\n")
+        input.write("go depth 14\n")
         input.flush()
 
         var depth = 0

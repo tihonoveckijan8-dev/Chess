@@ -1,6 +1,13 @@
 package com.chessrating.app
 
 import android.os.Bundle
+import android.content.Context
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,6 +81,137 @@ private fun decodeReview(encoded: String): Pair<Int, List<MoveReviewRow>>? = run
     json.getInt("startScore") to rows
 }.getOrNull()
 
+
+// WHY: the Storage Access Framework lets the user choose where the report is saved,
+// without broad storage permissions or exposing a file:// URI to other apps.
+private fun writeReviewPdf(
+    context: Context,
+    uri: Uri,
+    rows: List<MoveReviewRow>,
+    startScore: Int,
+    playerRating: Int,
+    opponentRating: Int
+) {
+    val document = PdfDocument()
+    val width = 595
+    val height = 842
+    val margin = 44f
+    val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(35, 40, 48)
+        textSize = 10f
+    }
+    val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(105, 114, 126)
+        textSize = 9f
+    }
+    val heading = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(28, 43, 68)
+        textSize = 19f
+        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+    }
+    val subheading = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(42, 66, 104)
+        textSize = 12f
+        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+    }
+    val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(55, 102, 190)
+        strokeWidth = 2.4f
+        style = Paint.Style.STROKE
+    }
+    var pageNumber = 1
+    var page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNumber).create())
+    var canvas = page.canvas
+    var y = 52f
+
+    fun startNextPage() {
+        document.finishPage(page)
+        pageNumber++
+        page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNumber).create())
+        canvas = page.canvas
+        y = 52f
+        canvas.drawText("CHESS RATING · ОТЧЁТ РАЗБОРА", margin, y, subheading)
+        y += 28f
+    }
+
+    canvas.drawText("CHESS RATING", margin, y, subheading)
+    y += 30f
+    canvas.drawText("Разбор шахматной партии", margin, y, heading)
+    y += 24f
+    canvas.drawText("Дата отчёта: " + SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date()), margin, y, muted)
+    y += 24f
+    canvas.drawText("Рейтинг игрока: $playerRating    Рейтинг соперника: $opponentRating", margin, y, body)
+    y += 28f
+    canvas.drawText("Итоги и точность", margin, y, subheading)
+    y += 18f
+
+    fun accuracy(white: Boolean): Double {
+        val sideRows = rows.filter { (it.ply % 2 == 1) == white }
+        return if (sideRows.isEmpty()) 100.0 else
+            (100.0 - sideRows.map { it.loss }.average() / 4.0).coerceIn(0.0, 100.0)
+    }
+    val inaccuracies = rows.count { it.verdict == "Неточность" }
+    val mistakes = rows.count { it.verdict == "Ошибка" }
+    val blunders = rows.count { it.verdict == "Грубая ошибка" }
+    canvas.drawText("Белые: %.1f%%     Чёрные: %.1f%%".format(Locale.US, accuracy(true), accuracy(false)), margin, y, body)
+    y += 16f
+    canvas.drawText("Неточности: $inaccuracies    Ошибки: $mistakes    Грубые ошибки: $blunders", margin, y, body)
+    y += 26f
+
+    canvas.drawText("График оценки (перспектива белых)", margin, y, subheading)
+    y += 12f
+    val chartValues = listOf(startScore) + rows.map { it.evaluationCp }
+    val chartLeft = margin
+    val chartTop = y
+    val chartWidth = width - margin * 2
+    val chartHeight = 94f
+    val center = chartTop + chartHeight / 2f
+    val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.LTGRAY
+        strokeWidth = 0.8f
+    }
+    canvas.drawLine(chartLeft, center, chartLeft + chartWidth, center, grid)
+    if (chartValues.size > 1) {
+        val path = Path()
+        chartValues.forEachIndexed { index, score ->
+            val x = chartLeft + chartWidth * index / (chartValues.size - 1).toFloat()
+            val normalized = (score / 500f).coerceIn(-1f, 1f)
+            val pointY = center - normalized * (chartHeight / 2f - 5f)
+            if (index == 0) path.moveTo(x, pointY) else path.lineTo(x, pointY)
+        }
+        canvas.drawPath(path, accent)
+    }
+    y += chartHeight + 22f
+    canvas.drawText("Ходы и рекомендации Stockfish", margin, y, subheading)
+    y += 20f
+
+    rows.forEach { row ->
+        if (y > 770f) startNextPage()
+        canvas.drawText(row.move, margin, y, subheading)
+        canvas.drawText("${row.verdict} · оценка ${row.evaluation} · потеря %.2f".format(Locale.US, row.loss / 100.0), margin + 145f, y, body)
+        y += 15f
+        val alternative = row.bestAlternative?.let { "Лучшая альтернатива: $it" } ?: "Лучшая альтернатива: —"
+        canvas.drawText(alternative, margin + 10f, y, muted)
+        y += 20f
+        canvas.drawLine(margin, y, width - margin, y, grid)
+        y += 10f
+    }
+    if (y > 785f) startNextPage()
+    y += 8f
+    canvas.drawText("Методика: точность — внутренняя учебная оценка по средней потере в сантипешках", margin, y, muted)
+    y += 13f
+    canvas.drawText("(100 − средняя потеря / 4). Это не метрика FIDE и не точность Chess.com.", margin, y, muted)
+
+    document.finishPage(page)
+    try {
+        context.contentResolver.openOutputStream(uri)?.use { output ->
+            document.writeTo(output)
+        } ?: throw IllegalStateException("Не удалось открыть выбранный файл для записи")
+    } finally {
+        document.close()
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,6 +224,27 @@ private fun ChessRatingApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("chess_rating", 0) }
     val scope = rememberCoroutineScope()
+    var exportStatus by remember { mutableStateOf("") }
+    val reviewPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val reportRows = reviewRows.toList()
+            val reportStartScore = reviewStartScore
+            val reportPlayerRating = myRating
+            val reportOpponentRating = opponentRating
+            scope.launch {
+                exportStatus = "Формирую PDF…"
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        writeReviewPdf(context, uri, reportRows, reportStartScore, reportPlayerRating, reportOpponentRating)
+                    }
+                }
+                exportStatus = if (result.isSuccess) "PDF-отчёт сохранён." else
+                    "Не удалось создать PDF: ${result.exceptionOrNull()?.message ?: "ошибка записи"}"
+            }
+        }
+    }
     val engine = remember(context) { StockfishEngine(context) }
     DisposableEffect(engine) { onDispose { engine.close() } }
     val game = remember {
@@ -631,6 +790,15 @@ private fun ChessRatingApp() {
                                     }
                                 }
                                 Text("Оценочная точность рассчитана по средней потере в сантипешках (100 − потеря/4). Это учебная метрика, не официальный рейтинг. Пороговые категории ходов ориентировочные.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                Button(
+                                    onClick = {
+                                        reviewPdfLauncher.launch("ChessRating-review-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.pdf")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Экспортировать разбор в PDF") }
+                                if (exportStatus.isNotBlank()) {
+                                    Text(exportStatus, color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                }
                             }
                         }
                     }

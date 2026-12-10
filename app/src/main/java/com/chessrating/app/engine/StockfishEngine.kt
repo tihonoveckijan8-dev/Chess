@@ -11,7 +11,9 @@ import java.io.OutputStreamWriter
  * Minimal UCI bridge for the bundled Stockfish Android executable.
  * Calls are made from Dispatchers.IO; one engine process is reused per activity.
  */
-data class EngineAnalysis(val bestMove: String, val evaluation: String, val depth: Int)\n\nclass StockfishEngine(context: Context) {
+data class EngineAnalysis(val bestMove: String, val evaluation: String, val depth: Int)
+
+class StockfishEngine(context: Context) {
     private val binary = File(context.applicationInfo.nativeLibraryDir, "libstockfish.so")
     private val workingDirectory = context.filesDir
     private var process: Process? = null

@@ -85,15 +85,33 @@ private fun ChessRatingApp() {
         (preset.substringBefore("+").toLongOrNull() ?: 10L) * 60_000L
     fun incrementMillis(preset: String = clockPreset): Long =
         (preset.substringAfter("+", "0").toLongOrNull() ?: 0L) * 1_000L
-    var whiteMillis by remember { mutableLongStateOf(initialClockMillis()) }
-    var blackMillis by remember { mutableLongStateOf(initialClockMillis()) }
-    var clockStarted by remember { mutableStateOf(false) }
+    var whiteMillis by remember {
+        mutableLongStateOf(prefs.getLong("white_clock_ms", initialClockMillis()).coerceAtLeast(0L))
+    }
+    var blackMillis by remember {
+        mutableLongStateOf(prefs.getLong("black_clock_ms", initialClockMillis()).coerceAtLeast(0L))
+    }
+    var clockStarted by remember {
+        mutableStateOf(prefs.getBoolean("clock_started", false) && game.moveCount > 0 && !game.isFinished)
+    }
+    // WHY: persist remaining time independently from moves so a process restart can resume
+    // the same clock instead of silently granting a fresh time control.
+    fun persistClock() {
+        prefs.edit()
+            .putLong("white_clock_ms", whiteMillis)
+            .putLong("black_clock_ms", blackMillis)
+            .putBoolean("clock_started", clockStarted)
+            .putString("clock_preset", clockPreset)
+            .apply()
+    }
 
     // WHY: both the human and engine move handlers can observe a terminal position.
     // This guard prevents duplicate rating and statistics updates.
     fun recordResult(score: Double) {
         if (resultProcessed) return
         resultProcessed = true
+        clockStarted = false
+        persistClock()
         val expected = 1.0 / (1.0 + Math.pow(10.0, (opponentRating - myRating) / 400.0))
         val delta = kotlin.math.round(32.0 * (score - expected)).toInt()
         myRating = (myRating + delta).coerceIn(100, 3000)
@@ -130,9 +148,11 @@ private fun ChessRatingApp() {
             delay(1_000)
             if (game.status == "Ход белых") {
                 whiteMillis = (whiteMillis - 1_000L).coerceAtLeast(0L)
+                persistClock()
                 if (whiteMillis == 0L) recordResult(0.0)
             } else if (game.status == "Ход чёрных") {
                 blackMillis = (blackMillis - 1_000L).coerceAtLeast(0L)
+                persistClock()
                 if (blackMillis == 0L) recordResult(1.0)
             }
         }
@@ -207,7 +227,7 @@ private fun ChessRatingApp() {
                                                 clockPreset = preset
                                                 whiteMillis = initialClockMillis(preset)
                                                 blackMillis = initialClockMillis(preset)
-                                                prefs.edit().putString("clock_preset", preset).apply()
+                                                persistClock()
                                             }
                                         }.padding(vertical = 9.dp),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -257,7 +277,8 @@ private fun ChessRatingApp() {
                         TextButton(onClick = {
                             game.reset(); persistGame(); selected = null; engineThinking = false
                             resultProcessed = false; resultMessage = null; clockStarted = false
-                            whiteMillis = initialClockMillis(); blackMillis = initialClockMillis(); revision++
+                            whiteMillis = initialClockMillis(); blackMillis = initialClockMillis()
+                            persistClock(); revision++
                         }) { Text("Новая партия") }
                     }
                 }
@@ -276,6 +297,7 @@ private fun ChessRatingApp() {
                                             if (movingSide == "Ход белых") whiteMillis += incrementMillis()
                                             else blackMillis += incrementMillis()
                                         } else clockStarted = true
+                                        persistClock()
                                         persistGame(); finishGameIfNeeded()
                                     }
                                     selected = null
@@ -291,6 +313,7 @@ private fun ChessRatingApp() {
                                             }
                                             if (reply != null && game.playUci(reply)) {
                                                 blackMillis += incrementMillis()
+                                                persistClock()
                                                 persistGame()
                                                 finishGameIfNeeded()
                                                 engineStatus = "Ход компьютера: ${reply.lowercase()}"

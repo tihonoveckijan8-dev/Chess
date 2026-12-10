@@ -31,7 +31,19 @@ class MainActivity : ComponentActivity() {
 private fun ChessRatingApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("chess_rating", 0) }
-    val game = remember { ChessGame() }
+    val game = remember {
+        ChessGame().apply {
+            val savedMoves = prefs.getString("saved_moves", "").orEmpty()
+                .split(",").filter { it.isNotBlank() }
+            restore(savedMoves, prefs.getInt("completed_games", 0))
+        }
+    }
+    fun persistGame() {
+        prefs.edit()
+            .putString("saved_moves", game.history.joinToString(","))
+            .putInt("completed_games", game.completedGames)
+            .apply()
+    }
     var revision by remember { mutableIntStateOf(0) }
     var myRating by remember { mutableIntStateOf(prefs.getInt("my_rating", 1200)) }
     var opponentRating by remember { mutableIntStateOf(prefs.getInt("opponent_rating", 1200)) }
@@ -90,7 +102,7 @@ private fun ChessRatingApp() {
                             Text("Текущая партия", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(game.status, color = Color(0xFF9AA2AE), fontSize = 12.sp)
                         }
-                        TextButton(onClick = { game.reset(); selected = null; revision++ }) { Text("Новая партия") }
+                        TextButton(onClick = { game.reset(); persistGame(); selected = null; revision++ }) { Text("Новая партия") }
                     }
                 }
                 item {
@@ -100,7 +112,7 @@ private fun ChessRatingApp() {
                         legalTargets = targets,
                         onSquare = { square ->
                             if (selected != null && square in targets) {
-                                game.play(selected!!, square)
+                                if (game.play(selected!!, square)) persistGame()
                                 selected = null
                                 revision++
                             } else if (game.hasCurrentSidePiece(square)) {

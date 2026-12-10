@@ -480,6 +480,9 @@ private fun ChessRatingApp() {
                                         reviewBusy = true
                                         engineThinking = true
                                         reviewRows = emptyList()
+                                        reviewReplayPly = 0
+                                        reviewReplayGame.reset()
+                                        reviewReplayRevision++
                                         reviewProgress = "Подготовка анализа…"
                                         scope.launch {
                                             try {
@@ -633,15 +636,27 @@ private fun ChessRatingApp() {
                             },
                             colors = CardDefaults.cardColors(containerColor = if (reviewReplayPly == row.ply) Color(0xFF293650) else Color(0xFF191D23))
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(row.move, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text(row.verdict, color = when (row.verdict) { "Грубая ошибка" -> Color(0xFFFF7777); "Ошибка" -> Color(0xFFFFB36B); "Неточность" -> Color(0xFFFFD66B); else -> Color(0xFF8FCBA2) }, fontSize = 12.sp)
-                                    if (row.bestAlternative != null) Text("Лучше: ${row.bestAlternative}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            val qualityColor = when (row.verdict) {
+                                "Грубая ошибка" -> Color(0xFFFF7777)
+                                "Ошибка" -> Color(0xFFFFB36B)
+                                "Неточность" -> Color(0xFFFFD66B)
+                                else -> Color(0xFF8FCBA2)
+                            }
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(row.move, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Text(row.verdict, color = qualityColor, fontSize = 12.sp)
+                                        if (row.bestAlternative != null) Text("Лучше: ${row.bestAlternative}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(row.evaluation, color = Color(0xFFBFD0FF), fontWeight = FontWeight.SemiBold)
+                                        Text("Потеря ${"%.2f".format(Locale.US, row.loss / 100.0)}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                    }
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(row.evaluation, color = Color(0xFFBFD0FF), fontWeight = FontWeight.SemiBold)
-                                    Text("Потеря ${"%.2f".format(Locale.US, row.loss / 100.0)}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                // WHY: a capped visual scale makes centipawn loss comparable at a glance without hiding the numeric value.
+                                Box(Modifier.fillMaxWidth().height(5.dp).background(Color(0xFF303944), RoundedCornerShape(50))) {
+                                    Box(Modifier.fillMaxWidth((row.loss / 500f).coerceIn(0f, 1f)).fillMaxHeight().background(qualityColor, RoundedCornerShape(50)))
                                 }
                             }
                         }

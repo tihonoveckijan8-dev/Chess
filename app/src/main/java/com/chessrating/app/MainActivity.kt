@@ -61,6 +61,38 @@ private fun ChessRatingApp() {
     var playAgainstComputer by remember { mutableStateOf(prefs.getBoolean("vs_computer", true)) }
     var engineThinking by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }
+    var wins by remember { mutableIntStateOf(prefs.getInt("wins", 0)) }
+    var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
+    var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }
+    var resultMessage by remember { mutableStateOf<String?>(null) }
+    var resultProcessed by remember { mutableStateOf(game.isFinished) }
+
+    // WHY: both the human and engine move handlers can observe a terminal position.
+    // This guard prevents duplicate rating and statistics updates.
+    fun finishGameIfNeeded() {
+        val score = game.whiteScore ?: return
+        if (resultProcessed) return
+        resultProcessed = true
+        val expected = 1.0 / (1.0 + Math.pow(10.0, (opponentRating - myRating) / 400.0))
+        val delta = kotlin.math.round(32.0 * (score - expected)).toInt()
+        myRating = (myRating + delta).coerceIn(100, 3000)
+        when {
+            score > 0.5 -> wins++
+            score < 0.5 -> losses++
+            else -> draws++
+        }
+        prefs.edit()
+            .putInt("my_rating", myRating)
+            .putInt("wins", wins)
+            .putInt("losses", losses)
+            .putInt("draws", draws)
+            .apply()
+        resultMessage = when {
+            score > 0.5 -> "Победа! Изменение ELO: $delta"
+            score < 0.5 -> "Поражение. Изменение ELO: $delta"
+            else -> "Ничья. Изменение ELO: $delta"
+        }
+    }
     val targets = remember(revision, selected) {
         selected?.let(game::legalDestinations).orEmpty()
     }
@@ -134,7 +166,7 @@ private fun ChessRatingApp() {
                             Text("Текущая партия", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(game.status, color = Color(0xFF9AA2AE), fontSize = 12.sp)
                         }
-                        TextButton(onClick = { game.reset(); persistGame(); selected = null; engineThinking = false; revision++ }) { Text("Новая партия") }
+                        TextButton(onClick = { game.reset(); persistGame(); selected = null; engineThinking = false; resultProcessed = false; resultMessage = null; revision++ }) { Text("Новая партия") }
                     }
                 }
                 item {
@@ -146,7 +178,7 @@ private fun ChessRatingApp() {
                             if (!engineThinking) {
                                 if (selected != null && square in targets) {
                                     val played = game.play(selected!!, square)
-                                    if (played) persistGame()
+                                    if (played) { persistGame(); finishGameIfNeeded() }
                                     selected = null
                                     revision++
                                     if (played && playAgainstComputer && !game.isFinished) {
@@ -160,6 +192,7 @@ private fun ChessRatingApp() {
                                             }
                                             if (reply != null && game.playUci(reply)) {
                                                 persistGame()
+                                                finishGameIfNeeded()
                                                 engineStatus = "Ход компьютера: ${reply.lowercase()}"
                                             } else {
                                                 engineStatus = "Не удалось получить ход Stockfish"
@@ -196,9 +229,14 @@ private fun ChessRatingApp() {
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("Статистика", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                RatingCard("ЗАВЕРШЁННЫЕ ПАРТИИ", game.completedGames.toString(), Modifier.fillMaxWidth())
+                RatingCard("ЗАВЕРШЁННЫЕ ПАРТИИ", (wins + losses + draws).toString(), Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RatingCard("ПОБЕДЫ", wins.toString(), Modifier.weight(1f))
+                    RatingCard("НИЧЬИ", draws.toString(), Modifier.weight(1f))
+                    RatingCard("ПОРАЖЕНИЯ", losses.toString(), Modifier.weight(1f))
+                }
                 RatingCard("ТЕКУЩИЙ РЕЙТИНГ", myRating.toString(), Modifier.fillMaxWidth())
-                Text("Локальная статистика. Результаты будут расширены в следующих версиях.", color = Color(0xFF9AA2AE))
+                Text("Рейтинг обновляется по формуле Elo после каждой завершённой партии против Stockfish (K = 32).", color = Color(0xFF9AA2AE))
             }
             else -> Column(
                 Modifier.fillMaxSize().padding(padding).padding(22.dp),
@@ -210,6 +248,16 @@ private fun ChessRatingApp() {
                 Text("Приложение рассчитано на автономную работу.", color = Color(0xFF9AA2AE))
             }
         }
+    }
+
+    if (resultMessage != null) {
+        AlertDialog(
+            onDismissRequest = { resultMessage = null },
+            containerColor = Color(0xFF20252D),
+            title = { Text("Партия завершена", color = Color.White) },
+            text = { Text(resultMessage.orEmpty(), color = Color.White) },
+            confirmButton = { TextButton(onClick = { resultMessage = null }) { Text("Продолжить") } }
+        )
     }
 
     if (showSettings) {

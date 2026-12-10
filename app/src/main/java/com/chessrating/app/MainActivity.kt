@@ -24,6 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.chessrating.app.ui.ChessRatingTheme
 
 class MainActivity : ComponentActivity() {
@@ -66,6 +69,9 @@ private fun ChessRatingApp() {
     var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }
     var resultMessage by remember { mutableStateOf<String?>(null) }
+    var gameHistory by remember {
+        mutableStateOf(prefs.getString("game_history", "").orEmpty().split("\n").filter { it.isNotBlank() })
+    }
     var resultProcessed by remember { mutableStateOf(game.isFinished) }
     val clockPresets = listOf("1+0", "3+2", "5+0", "10+0", "15+10")
     var clockPreset by remember { mutableStateOf(prefs.getString("clock_preset", "10+0") ?: "10+0") }
@@ -96,11 +102,17 @@ private fun ChessRatingApp() {
             .putInt("losses", losses)
             .putInt("draws", draws)
             .apply()
-        resultMessage = when {
-            score > 0.5 -> "Победа! Изменение ELO: $delta"
-            score < 0.5 -> "Поражение. Изменение ELO: $delta"
-            else -> "Ничья. Изменение ELO: $delta"
+        val outcome = when {
+            score > 0.5 -> "Победа"
+            score < 0.5 -> "Поражение"
+            else -> "Ничья"
         }
+        resultMessage = "$outcome. Изменение ELO: $delta"
+        // WHY: keep a compact local archive so completed games survive app restarts.
+        val timestamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
+        val entry = "$timestamp|$outcome|$delta|${game.history.joinToString(",")}"
+        gameHistory = (listOf(entry) + gameHistory).take(30)
+        prefs.edit().putString("game_history", gameHistory.joinToString("\n")).apply()
     }
     fun finishGameIfNeeded() {
         game.whiteScore?.let(::recordResult)
@@ -318,7 +330,24 @@ private fun ChessRatingApp() {
                     RatingCard("ПОРАЖЕНИЯ", losses.toString(), Modifier.weight(1f))
                 }
                 RatingCard("ТЕКУЩИЙ РЕЙТИНГ", myRating.toString(), Modifier.fillMaxWidth())
-                Text("Рейтинг обновляется по формуле Elo после каждой завершённой партии против Stockfish (K = 32).", color = Color(0xFF9AA2AE))
+                Text("ПОСЛЕДНИЕ ПАРТИИ", color = Color(0xFF9AA2AE), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (gameHistory.isEmpty()) {
+                    Text("Завершённые партии появятся здесь.", color = Color(0xFF9AA2AE))
+                } else {
+                    gameHistory.take(10).forEach { entry ->
+                        val parts = entry.split("|", limit = 4)
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(parts.getOrElse(1) { "Партия" }, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(parts.getOrElse(0) { "" }, color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                }
+                                Text("ELO: ${parts.getOrElse(2) { "0" }} · Ходов: ${parts.getOrElse(3) { "" }.split(",").filter { it.isNotBlank() }.size}", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+                Text("Рейтинг рассчитывается по формуле Elo, K = 32. Архив хранится на устройстве.", color = Color(0xFF9AA2AE))
             }
             else -> Column(
                 Modifier.fillMaxSize().padding(padding).padding(22.dp),

@@ -17,6 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -584,8 +587,23 @@ private fun ChessRatingApp() {
                                     Text("0.0", color = Color(0xFF9AA2AE), fontSize = 10.sp)
                                     Text("−5.0", color = Color(0xFFFF9999), fontSize = 10.sp)
                                 }
-                                EvaluationChart(values = listOf(reviewStartScore) + reviewRows.map { it.evaluationCp })
-                                Text("Начало партии", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                val chartValues = listOf(reviewStartScore) + reviewRows.map { it.evaluationCp }
+                                EvaluationChart(
+                                    values = chartValues,
+                                    selectedPly = reviewReplayPly,
+                                    onSelectPly = { ply ->
+                                        reviewReplayPly = ply
+                                        reviewReplayGame.restore(game.history.take(ply), 0)
+                                        reviewReplayRevision++
+                                    }
+                                )
+                                Text(
+                                    if (reviewReplayPly == 0) "Начальная позиция · ${"%+.2f".format(Locale.US, chartValues.first() / 100.0)}"
+                                    else "Полуход $reviewReplayPly · ${"%+.2f".format(Locale.US, chartValues[reviewReplayPly] / 100.0)}",
+                                    color = Color(0xFF9AA2AE),
+                                    fontSize = 10.sp
+                                )
+                                Text("Нажми на график, чтобы перейти к позиции.", color = Color(0xFF737E8D), fontSize = 10.sp)
                             }
                         }
                     }
@@ -834,8 +852,27 @@ private fun replayMovesCount(encodedMoves: String): Int =
     encodedMoves.split(",").count { it.isNotBlank() }
 
 @Composable
-private fun EvaluationChart(values: List<Int>, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.fillMaxWidth().height(150.dp)) {
+private fun EvaluationChart(
+    values: List<Int>,
+    selectedPly: Int,
+    onSelectPly: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .pointerInput(values.size) {
+                detectTapGestures { tap ->
+                    if (values.size >= 2 && size.width > 0) {
+                        val ply = ((tap.x / size.width) * (values.size - 1))
+                            .roundToInt()
+                            .coerceIn(0, values.lastIndex)
+                        onSelectPly(ply)
+                    }
+                }
+            }
+    ) {
         if (values.size < 2) return@Canvas
         val centerY = size.height / 2f
         val halfHeight = size.height / 2f - 8.dp.toPx()
@@ -854,13 +891,21 @@ private fun EvaluationChart(values: List<Int>, modifier: Modifier = Modifier) {
             val lineColor = if (midpoint < centerY) Color(0xFF8FCBA2) else Color(0xFFFF9999)
             drawLine(lineColor, start, end, strokeWidth = 3.dp.toPx())
         }
-        points.forEach { point ->
+        points.forEachIndexed { index, point ->
             drawCircle(
                 color = if (point.y < centerY) Color(0xFF8FCBA2) else Color(0xFFFF9999),
-                radius = 3.dp.toPx(),
+                radius = if (index == selectedPly) 5.dp.toPx() else 3.dp.toPx(),
                 center = point
             )
         }
+        // WHY: the cursor makes the selected chart position visibly match the replay board below.
+        val selectedX = points[selectedPly.coerceIn(points.indices)].x
+        drawLine(
+            Color(0xFFBFD0FF),
+            Offset(selectedX, 4.dp.toPx()),
+            Offset(selectedX, size.height - 4.dp.toPx()),
+            strokeWidth = 1.dp.toPx()
+        )
     }
 }
 

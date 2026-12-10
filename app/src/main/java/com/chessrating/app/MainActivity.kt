@@ -73,6 +73,9 @@ private fun ChessRatingApp() {
     var reviewBusy by remember { mutableStateOf(false) }
     var reviewProgress by remember { mutableStateOf("") }
     var reviewRows by remember { mutableStateOf<List<MoveReviewRow>>(emptyList()) }
+    val reviewReplayGame = remember { ChessGame() }
+    var reviewReplayPly by remember { mutableIntStateOf(0) }
+    var reviewReplayRevision by remember { mutableIntStateOf(0) }
     var wins by remember { mutableIntStateOf(prefs.getInt("wins", 0)) }
     var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }
@@ -563,9 +566,73 @@ private fun ChessRatingApp() {
                             }
                         }
                     }
+                    item {
+                        val selectedReview = reviewRows.firstOrNull { it.ply == reviewReplayPly }
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202833))) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Повтор партии", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Выбери ход в списке ниже или перемещайся кнопками. Последний ход подсвечен на доске.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                key(reviewReplayRevision) {
+                                    ChessBoard(
+                                        board = reviewReplayGame.boardRows(),
+                                        selected = null,
+                                        legalTargets = emptySet(),
+                                        highlightedSquares = if (reviewReplayPly > 0) game.history.getOrNull(reviewReplayPly - 1)?.split("-")?.toSet().orEmpty() else emptySet(),
+                                        onSquare = {}
+                                    )
+                                }
+                                Text(
+                                    if (reviewReplayPly == 0) "Начальная позиция" else {
+                                        val move = game.history.getOrNull(reviewReplayPly - 1).orEmpty().replace("-", "–")
+                                        val row = selectedReview
+                                        "Полуход $reviewReplayPly из ${game.moveCount}: $move" +
+                                            (row?.let { " · ${it.verdict} · потеря ${"%.2f".format(Locale.US, it.loss / 100.0)}" } ?: "")
+                                    },
+                                    color = Color(0xFFBFD0FF),
+                                    fontSize = 12.sp
+                                )
+                                if (selectedReview?.bestAlternative != null) {
+                                    Text("Альтернатива Stockfish: ${selectedReview.bestAlternative}", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            reviewReplayPly = (reviewReplayPly - 1).coerceAtLeast(0)
+                                            reviewReplayGame.restore(game.history.take(reviewReplayPly), 0)
+                                            reviewReplayRevision++
+                                        },
+                                        enabled = reviewReplayPly > 0
+                                    ) { Text("← Назад") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            reviewReplayPly = 0
+                                            reviewReplayGame.reset()
+                                            reviewReplayRevision++
+                                        },
+                                        enabled = reviewReplayPly > 0
+                                    ) { Text("К началу") }
+                                    Button(
+                                        onClick = {
+                                            reviewReplayPly = (reviewReplayPly + 1).coerceAtMost(game.moveCount)
+                                            reviewReplayGame.restore(game.history.take(reviewReplayPly), 0)
+                                            reviewReplayRevision++
+                                        },
+                                        enabled = reviewReplayPly < game.moveCount
+                                    ) { Text("Вперёд →") }
+                                }
+                            }
+                        }
+                    }
                     items(reviewRows.size) { index ->
                         val row = reviewRows[index]
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                reviewReplayPly = row.ply
+                                reviewReplayGame.restore(game.history.take(reviewReplayPly), 0)
+                                reviewReplayRevision++
+                            },
+                            colors = CardDefaults.cardColors(containerColor = if (reviewReplayPly == row.ply) Color(0xFF293650) else Color(0xFF191D23))
+                        ) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(row.move, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -751,6 +818,7 @@ private fun ChessBoard(
     board: List<List<Pair<String, String>>>,
     selected: String?,
     legalTargets: Set<String>,
+    highlightedSquares: Set<String> = emptySet(),
     onSquare: (String) -> Unit
 ) {
     Column(Modifier.fillMaxWidth().aspectRatio(1f).padding(2.dp)) {
@@ -760,6 +828,7 @@ private fun ChessBoard(
                     val light = (rowIndex + colIndex) % 2 == 0
                     val color = when {
                         square == selected -> Color(0xFF7896D0)
+                        square in highlightedSquares -> if (light) Color(0xFFE9C66B) else Color(0xFFC29A42)
                         square in legalTargets -> if (light) Color(0xFFB8C99A) else Color(0xFF77966D)
                         light -> Color(0xFFE7E6DF)
                         else -> Color(0xFF78916F)

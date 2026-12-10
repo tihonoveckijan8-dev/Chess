@@ -65,7 +65,7 @@ private fun ChessRatingApp() {
     var showSettings by remember { mutableStateOf(false) }
     var playAgainstComputer by remember { mutableStateOf(prefs.getBoolean("vs_computer", true)) }
     var engineThinking by remember { mutableStateOf(false) }
-    var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }
+    var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }\n    var analysisBusy by remember { mutableStateOf(false) }\n    var analysisResult by remember { mutableStateOf<String?>(null) }
     var wins by remember { mutableIntStateOf(prefs.getInt("wins", 0)) }
     var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }
@@ -172,11 +172,11 @@ private fun ChessRatingApp() {
         containerColor = Color(0xFF101216),
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF191D23)) {
-                listOf("Игра", "Статистика", "Профиль").forEach { label ->
+                listOf("Игра", "Анализ", "Статистика", "Профиль").forEach { label ->
                     NavigationBarItem(
                         selected = tab == label,
                         onClick = { tab = label },
-                        icon = { Text(if (label == "Игра") "♟" else if (label == "Статистика") "▥" else "●") },
+                        icon = { Text(when (label) { "Игра" -> "♟"; "Анализ" -> "⌕"; "Статистика" -> "▥"; else -> "●" }) },
                         label = { Text(label) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color(0xFF8DAAFF),
@@ -384,6 +384,78 @@ private fun ChessRatingApp() {
                         enabled = game.moveCount > 0,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Экспортировать PGN") }
+                }
+            }
+
+            "Анализ" -> LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    Text("Анализ позиции", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text("Stockfish рассчитывает лучший ход и оценку текущей позиции.", color = Color(0xFF9AA2AE), fontSize = 13.sp)
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Текущая позиция", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(game.status, color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            }
+                            ChessBoard(
+                                board = game.boardRows(),
+                                selected = null,
+                                legalTargets = emptySet(),
+                                onSquare = {}
+                            )
+                            Text("Ходов: ${game.moveCount} · Сила анализа: ELO $opponentRating", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                        }
+                    }
+                }
+                item {
+                    Button(
+                        onClick = {
+                            if (!analysisBusy && !engineThinking) {
+                                analysisBusy = true
+                                engineThinking = true
+                                analysisResult = null
+                                val positionFen = game.fen()
+                                val targetElo = opponentRating
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching { engine.analyze(positionFen, targetElo) }.getOrNull()
+                                    }
+                                    analysisResult = if (result != null) {
+                                        "Лучший ход: ${result.bestMove.uppercase()}\\nОценка: ${result.evaluation} (со стороны хода)\\nГлубина: ${result.depth}"
+                                    } else {
+                                        "Не удалось получить анализ. Проверь доступность Stockfish в APK."
+                                    }
+                                    analysisBusy = false
+                                    engineThinking = false
+                                }
+                            }
+                        },
+                        enabled = !analysisBusy && !engineThinking,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (analysisBusy) "Анализирую…" else "Проанализировать позицию")
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text("Результат анализа", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                analysisResult ?: "Нажми «Проанализировать позицию», чтобы получить лучший ход и оценку.",
+                                color = if (analysisResult == null) Color(0xFF9AA2AE) else Color(0xFFBFD0FF),
+                                fontSize = 14.sp,
+                                lineHeight = 21.sp
+                            )
+                        }
+                    }
+                    Text("Оценка Stockfish показывается с точки зрения стороны, которая должна ходить. Это анализ движка, а не гарантия результата партии.", color = Color(0xFF737E8D), fontSize = 11.sp)
                 }
             }
             "Статистика" -> Column(

@@ -1,6 +1,7 @@
 package com.chessrating.app
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -345,6 +346,44 @@ private fun ChessRatingApp() {
                             }
                         }
                     }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val pgnResult = when {
+                                resultMessage?.startsWith("Победа") == true -> "1-0"
+                                resultMessage?.startsWith("Поражение") == true -> "0-1"
+                                resultMessage?.startsWith("Ничья") == true -> "1/2-1/2"
+                                game.whiteScore == 1.0 -> "1-0"
+                                game.whiteScore == 0.0 -> "0-1"
+                                game.whiteScore == 0.5 -> "1/2-1/2"
+                                else -> "*"
+                            }
+                            val pgnDate = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date())
+                            val pgn = buildString {
+                                appendLine("[Event \"Chess Rating\"]")
+                                appendLine("[Site \"Local device\"]")
+                                appendLine("[Date \"$pgnDate\"]")
+                                appendLine("[Round \"-\"]")
+                                appendLine("[White \"Player\"]")
+                                appendLine("[Black \"${if (playAgainstComputer) "Stockfish" else "Opponent"}\"]")
+                                appendLine("[WhiteElo \"$myRating\"]")
+                                appendLine("[BlackElo \"$opponentRating\"]")
+                                appendLine("[Result \"$pgnResult\"]")
+                                appendLine()
+                                append(game.pgnSan())
+                                append(" $pgnResult")
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/x-chess-pgn"
+                                putExtra(Intent.EXTRA_SUBJECT, "Chess Rating — PGN")
+                                putExtra(Intent.EXTRA_TEXT, pgn)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Экспорт партии PGN"))
+                        },
+                        enabled = game.moveCount > 0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Экспортировать PGN") }
                 }
             }
             "Статистика" -> Column(

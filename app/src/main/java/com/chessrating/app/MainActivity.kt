@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chessrating.app.data.ChessGame
+import com.chessrating.app.engine.StockfishEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.chessrating.app.ui.ChessRatingTheme
 
 class MainActivity : ComponentActivity() {
@@ -31,6 +36,9 @@ class MainActivity : ComponentActivity() {
 private fun ChessRatingApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("chess_rating", 0) }
+    val scope = rememberCoroutineScope()
+    val engine = remember(context) { StockfishEngine(context) }
+    DisposableEffect(engine) { onDispose { engine.close() } }
     val game = remember {
         ChessGame().apply {
             val savedMoves = prefs.getString("saved_moves", "").orEmpty()
@@ -50,6 +58,9 @@ private fun ChessRatingApp() {
     var selected by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf("Игра") }
     var showSettings by remember { mutableStateOf(false) }
+    var playAgainstComputer by remember { mutableStateOf(prefs.getBoolean("vs_computer", true)) }
+    var engineThinking by remember { mutableStateOf(false) }
+    var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }
     val targets = remember(revision, selected) {
         selected?.let(game::legalDestinations).orEmpty()
     }
@@ -97,12 +108,33 @@ private fun ChessRatingApp() {
                     }
                 }
                 item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Играть против Stockfish", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(if (engineThinking) "Компьютер рассчитывает ход…" else engineStatus, color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = playAgainstComputer,
+                                onCheckedChange = {
+                                    playAgainstComputer = it
+                                    prefs.edit().putBoolean("vs_computer", it).apply()
+                                    engineStatus = if (it) "Stockfish 19 готов к игре" else "Режим игры вдвоём"
+                                },
+                                enabled = !engineThinking
+                            )
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text("Текущая партия", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(game.status, color = Color(0xFF9AA2AE), fontSize = 12.sp)
                         }
-                        TextButton(onClick = { game.reset(); persistGame(); selected = null; revision++ }) { Text("Новая партия") }
+                        TextButton(onClick = { game.reset(); persistGame(); selected = null; engineThinking = false; revision++ }) { Text("Новая партия") }
                     }
                 }
                 item {
@@ -111,13 +143,36 @@ private fun ChessRatingApp() {
                         selected = selected,
                         legalTargets = targets,
                         onSquare = { square ->
-                            if (selected != null && square in targets) {
-                                if (game.play(selected!!, square)) persistGame()
-                                selected = null
-                                revision++
-                            } else if (game.hasCurrentSidePiece(square)) {
-                                selected = square
-                            } else selected = null
+                            if (!engineThinking) {
+                                if (selected != null && square in targets) {
+                                    val played = game.play(selected!!, square)
+                                    if (played) persistGame()
+                                    selected = null
+                                    revision++
+                                    if (played && playAgainstComputer && !game.isFinished) {
+                                        val positionFen = game.fen()
+                                        val targetElo = opponentRating
+                                        engineThinking = true
+                                        engineStatus = "Stockfish анализирует позицию…"
+                                        scope.launch {
+                                            val reply = withContext(Dispatchers.IO) {
+                                                runCatching { engine.bestMove(positionFen, targetElo) }.getOrNull()
+                                            }
+                                            if (reply != null && game.playUci(reply)) {
+                                                persistGame()
+                                                engineStatus = "Ход компьютера: ${reply.lowercase()}"
+                                            } else {
+                                                engineStatus = "Не удалось получить ход Stockfish"
+                                            }
+                                            engineThinking = false
+                                            revision++
+                                        }
+                                    }
+                                } else if (game.hasCurrentSidePiece(square) &&
+                                    (!playAgainstComputer || game.status == "Ход белых")) {
+                                    selected = square
+                                } else selected = null
+                            }
                         }
                     )
                 }

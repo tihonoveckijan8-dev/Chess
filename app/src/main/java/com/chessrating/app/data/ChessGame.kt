@@ -23,6 +23,15 @@ class ChessGame {
         }
 
     val moveCount: Int get() = history.size
+    fun fen(): String = board.getFen()
+
+    /** Applies a standard UCI move returned by Stockfish (for example e7e5). */
+    fun playUci(uci: String): Boolean {
+        if (uci.length < 4) return false
+        val from = uci.substring(0, 2).uppercase()
+        val to = uci.substring(2, 4).uppercase()
+        return play(from, to)
+    }
     val isFinished: Boolean
         get() = board.isMated() || board.isStaleMate() || board.isDraw()
 

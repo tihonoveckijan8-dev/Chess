@@ -251,10 +251,13 @@ private fun ChessRatingApp() {
                         onSquare = { square ->
                             if (!engineThinking && !resultProcessed) {
                                 if (selected != null && square in targets) {
+                                    val movingSide = game.status
                                     val played = game.play(selected!!, square)
                                     if (played) {
-                                        if (clockStarted) whiteMillis += incrementMillis()
-                                        else clockStarted = true
+                                        if (clockStarted) {
+                                            if (movingSide == "Ход белых") whiteMillis += incrementMillis()
+                                            else blackMillis += incrementMillis()
+                                        } else clockStarted = true
                                         persistGame(); finishGameIfNeeded()
                                     }
                                     selected = null

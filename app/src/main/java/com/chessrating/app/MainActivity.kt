@@ -22,6 +22,7 @@ import com.chessrating.app.data.ChessGame
 import com.chessrating.app.engine.StockfishEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.chessrating.app.ui.ChessRatingTheme
 
@@ -66,11 +67,19 @@ private fun ChessRatingApp() {
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }
     var resultMessage by remember { mutableStateOf<String?>(null) }
     var resultProcessed by remember { mutableStateOf(game.isFinished) }
+    val clockPresets = listOf("1+0", "3+2", "5+0", "10+0", "15+10")
+    var clockPreset by remember { mutableStateOf(prefs.getString("clock_preset", "10+0") ?: "10+0") }
+    fun initialClockMillis(preset: String = clockPreset): Long =
+        (preset.substringBefore("+").toLongOrNull() ?: 10L) * 60_000L
+    fun incrementMillis(preset: String = clockPreset): Long =
+        (preset.substringAfter("+", "0").toLongOrNull() ?: 0L) * 1_000L
+    var whiteMillis by remember { mutableLongStateOf(initialClockMillis()) }
+    var blackMillis by remember { mutableLongStateOf(initialClockMillis()) }
+    var clockStarted by remember { mutableStateOf(false) }
 
     // WHY: both the human and engine move handlers can observe a terminal position.
     // This guard prevents duplicate rating and statistics updates.
-    fun finishGameIfNeeded() {
-        val score = game.whiteScore ?: return
+    fun recordResult(score: Double) {
         if (resultProcessed) return
         resultProcessed = true
         val expected = 1.0 / (1.0 + Math.pow(10.0, (opponentRating - myRating) / 400.0))
@@ -93,6 +102,29 @@ private fun ChessRatingApp() {
             else -> "Ничья. Изменение ELO: $delta"
         }
     }
+    fun finishGameIfNeeded() {
+        game.whiteScore?.let(::recordResult)
+    }
+
+    // WHY: the clock follows the side to move and pauses while Stockfish is calculating.
+    LaunchedEffect(clockStarted, engineThinking, game.status, revision, resultProcessed) {
+        while (clockStarted && !engineThinking && !game.isFinished && !resultProcessed) {
+            delay(1_000)
+            if (game.status == "Ход белых") {
+                whiteMillis = (whiteMillis - 1_000L).coerceAtLeast(0L)
+                if (whiteMillis == 0L) recordResult(0.0)
+            } else if (game.status == "Ход чёрных") {
+                blackMillis = (blackMillis - 1_000L).coerceAtLeast(0L)
+                if (blackMillis == 0L) recordResult(1.0)
+            }
+        }
+    }
+
+    fun formatClock(millis: Long): String {
+        val totalSeconds = (millis / 1_000L).coerceAtLeast(0L)
+        return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+    }
+
     val targets = remember(revision, selected) {
         selected?.let(game::legalDestinations).orEmpty()
     }
@@ -141,6 +173,44 @@ private fun ChessRatingApp() {
                 }
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Контроль времени", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                clockPresets.forEach { preset ->
+                                    Text(
+                                        preset,
+                                        color = if (clockPreset == preset) Color.White else Color(0xFF9AA2AE),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f).background(
+                                            if (clockPreset == preset) Color(0xFF344A70) else Color(0xFF242A33),
+                                            RoundedCornerShape(8.dp)
+                                        ).clickable {
+                                            if (!clockStarted || game.moveCount == 0) {
+                                                clockPreset = preset
+                                                whiteMillis = initialClockMillis(preset)
+                                                blackMillis = initialClockMillis(preset)
+                                                prefs.edit().putString("clock_preset", preset).apply()
+                                            }
+                                        }.padding(vertical = 9.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("БЕЛЫЕ", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                    Text(formatClock(whiteMillis), color = if (game.status == "Ход белых" && clockStarted) Color(0xFF8DAAFF) else Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("ЧЁРНЫЕ", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                    Text(formatClock(blackMillis), color = if (game.status == "Ход чёрных" && clockStarted) Color(0xFF8DAAFF) else Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -166,7 +236,11 @@ private fun ChessRatingApp() {
                             Text("Текущая партия", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Text(game.status, color = Color(0xFF9AA2AE), fontSize = 12.sp)
                         }
-                        TextButton(onClick = { game.reset(); persistGame(); selected = null; engineThinking = false; resultProcessed = false; resultMessage = null; revision++ }) { Text("Новая партия") }
+                        TextButton(onClick = {
+                            game.reset(); persistGame(); selected = null; engineThinking = false
+                            resultProcessed = false; resultMessage = null; clockStarted = false
+                            whiteMillis = initialClockMillis(); blackMillis = initialClockMillis(); revision++
+                        }) { Text("Новая партия") }
                     }
                 }
                 item {
@@ -175,10 +249,14 @@ private fun ChessRatingApp() {
                         selected = selected,
                         legalTargets = targets,
                         onSquare = { square ->
-                            if (!engineThinking) {
+                            if (!engineThinking && !resultProcessed) {
                                 if (selected != null && square in targets) {
                                     val played = game.play(selected!!, square)
-                                    if (played) { persistGame(); finishGameIfNeeded() }
+                                    if (played) {
+                                        if (clockStarted) whiteMillis += incrementMillis()
+                                        else clockStarted = true
+                                        persistGame(); finishGameIfNeeded()
+                                    }
                                     selected = null
                                     revision++
                                     if (played && playAgainstComputer && !game.isFinished) {
@@ -191,6 +269,7 @@ private fun ChessRatingApp() {
                                                 runCatching { engine.bestMove(positionFen, targetElo) }.getOrNull()
                                             }
                                             if (reply != null && game.playUci(reply)) {
+                                                blackMillis += incrementMillis()
                                                 persistGame()
                                                 finishGameIfNeeded()
                                                 engineStatus = "Ход компьютера: ${reply.lowercase()}"

@@ -66,7 +66,8 @@ private fun ChessRatingApp() {
     var playAgainstComputer by remember { mutableStateOf(prefs.getBoolean("vs_computer", true)) }
     var engineThinking by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }
-    var analysisBusy by remember { mutableStateOf(false) }\n    var analysisResult by remember { mutableStateOf<String?>(null) }
+    var analysisBusy by remember { mutableStateOf(false) }
+    var analysisResult by remember { mutableStateOf<String?>(null) }
     var wins by remember { mutableIntStateOf(prefs.getInt("wins", 0)) }
     var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }

@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,7 +32,7 @@ import java.util.Date
 import java.util.Locale
 import com.chessrating.app.ui.ChessRatingTheme
 
-private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String, val bestAlternative: String?)
+private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String, val bestAlternative: String?, val evaluationCp: Int)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +75,7 @@ private fun ChessRatingApp() {
     var reviewBusy by remember { mutableStateOf(false) }
     var reviewProgress by remember { mutableStateOf("") }
     var reviewRows by remember { mutableStateOf<List<MoveReviewRow>>(emptyList()) }
+    var reviewStartScore by remember { mutableIntStateOf(0) }
     val reviewReplayGame = remember { ChessGame() }
     var reviewReplayPly by remember { mutableIntStateOf(0) }
     var reviewReplayRevision by remember { mutableIntStateOf(0) }
@@ -480,6 +483,7 @@ private fun ChessRatingApp() {
                                         reviewBusy = true
                                         engineThinking = true
                                         reviewRows = emptyList()
+                                        reviewStartScore = 0
                                         reviewReplayPly = 0
                                         reviewReplayGame.reset()
                                         reviewReplayRevision++
@@ -501,6 +505,7 @@ private fun ChessRatingApp() {
                                                     bestMoves.add(result.bestMove)
                                                     evalTexts.add(if (result.mateIn != null) result.evaluation else "%+.2f".format(Locale.US, whiteScore / 100.0))
                                                 }
+                                                reviewStartScore = whiteScores.first()
                                                 reviewRows = moves.mapIndexed { index, move ->
                                                     val rawLoss = if (index % 2 == 0) whiteScores[index] - whiteScores[index + 1] else whiteScores[index + 1] - whiteScores[index]
                                                     val loss = rawLoss.coerceAtLeast(0)
@@ -513,7 +518,7 @@ private fun ChessRatingApp() {
                                                     val side = if (index % 2 == 0) "." else "…"
                                                     val actualUci = move.replace("-", "").lowercase(Locale.US)
                                                     val bestAlternative = bestMoves[index].takeIf { it.lowercase(Locale.US) != actualUci }?.uppercase(Locale.US)
-                                                    MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict, bestAlternative)
+                                                    MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict, bestAlternative, whiteScores[index + 1])
                                                 }
                                                 reviewProgress = "Готово: проверено ${moves.size} полуходов"
                                             } catch (error: Exception) {
@@ -566,6 +571,21 @@ private fun ChessRatingApp() {
                                     }
                                 }
                                 Text("Оценочная точность рассчитана по средней потере в сантипешках (100 − потеря/4). Это учебная метрика, не официальный рейтинг. Пороговые категории ходов ориентировочные.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("График оценки позиции", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Оценка Stockfish с точки зрения белых. Выше нуля — преимущество белых, ниже — чёрных.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("+5.0", color = Color(0xFF8FCBA2), fontSize = 10.sp)
+                                    Text("0.0", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                    Text("−5.0", color = Color(0xFFFF9999), fontSize = 10.sp)
+                                }
+                                EvaluationChart(values = listOf(reviewStartScore) + reviewRows.map { it.evaluationCp })
+                                Text("Начало партии", color = Color(0xFF9AA2AE), fontSize = 10.sp)
                             }
                         }
                     }
@@ -812,6 +832,37 @@ private fun ChessRatingApp() {
 
 private fun replayMovesCount(encodedMoves: String): Int =
     encodedMoves.split(",").count { it.isNotBlank() }
+
+@Composable
+private fun EvaluationChart(values: List<Int>, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.fillMaxWidth().height(150.dp)) {
+        if (values.size < 2) return@Canvas
+        val centerY = size.height / 2f
+        val halfHeight = size.height / 2f - 8.dp.toPx()
+        val maxScore = 500f
+        val points = values.mapIndexed { index, score ->
+            val x = size.width * index / (values.size - 1).toFloat()
+            val normalized = (score / maxScore).coerceIn(-1f, 1f)
+            Offset(x, centerY - normalized * halfHeight)
+        }
+        // WHY: the fixed ±5-pawn range keeps evaluation swings visually comparable between games.
+        drawLine(Color(0xFF46515F), Offset(0f, 8.dp.toPx()), Offset(size.width, 8.dp.toPx()), 1.dp.toPx())
+        drawLine(Color(0xFF718096), Offset(0f, centerY), Offset(size.width, centerY), 1.dp.toPx())
+        drawLine(Color(0xFF46515F), Offset(0f, size.height - 8.dp.toPx()), Offset(size.width, size.height - 8.dp.toPx()), 1.dp.toPx())
+        points.zipWithNext().forEach { (start, end) ->
+            val midpoint = (start.y + end.y) / 2f
+            val lineColor = if (midpoint < centerY) Color(0xFF8FCBA2) else Color(0xFFFF9999)
+            drawLine(lineColor, start, end, strokeWidth = 3.dp.toPx())
+        }
+        points.forEach { point ->
+            drawCircle(
+                color = if (point.y < centerY) Color(0xFF8FCBA2) else Color(0xFFFF9999),
+                radius = 3.dp.toPx(),
+                center = point
+            )
+        }
+    }
+}
 
 @Composable
 private fun RatingCard(title: String, value: String, modifier: Modifier = Modifier) {

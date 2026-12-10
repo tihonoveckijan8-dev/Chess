@@ -31,6 +31,25 @@ class ChessGame {
         history.clear()
     }
 
+    /**
+     * Восстанавливает незавершённую или завершённую партию повторным
+     * применением сохранённых координатных ходов от начальной позиции.
+     */
+    fun restore(savedMoves: List<String>, savedCompletedGames: Int) {
+        board = Board()
+        history.clear()
+        savedMoves.forEach { notation ->
+            val squares = notation.split("-")
+            if (squares.size == 2) {
+                val move = board.legalMoves().firstOrNull {
+                    it.from.toString() == squares[0] && it.to.toString() == squares[1]
+                }
+                if (move != null && board.doMove(move)) history.add(notation)
+            }
+        }
+        completedGames = savedCompletedGames.coerceAtLeast(0)
+    }
+
     fun legalDestinations(from: String): Set<String> =
         board.legalMoves()
             .filter { it.from.toString() == from }

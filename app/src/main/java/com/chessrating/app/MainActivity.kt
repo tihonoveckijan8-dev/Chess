@@ -30,7 +30,7 @@ import java.util.Date
 import java.util.Locale
 import com.chessrating.app.ui.ChessRatingTheme
 
-private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String)
+private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String, val bestAlternative: String?)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -482,6 +482,7 @@ private fun ChessRatingApp() {
                                             try {
                                                 val whiteScores = mutableListOf<Int>()
                                                 val evalTexts = mutableListOf<String>()
+                                                val bestMoves = mutableListOf<String>()
                                                 fens.forEachIndexed { index, fen ->
                                                     reviewProgress = "Анализ позиции ${index + 1} из ${fens.size}"
                                                     val result = withContext(Dispatchers.IO) { engine.analyze(fen, 3000, 10, true) }
@@ -491,6 +492,7 @@ private fun ChessRatingApp() {
                                                         ?: throw IllegalStateException("Нет числовой оценки для позиции ${index + 1}")
                                                     val whiteScore = if (fen.split(" ").getOrNull(1) == "w") sideScore else -sideScore
                                                     whiteScores.add(whiteScore)
+                                                    bestMoves.add(result.bestMove)
                                                     evalTexts.add(if (result.mateIn != null) result.evaluation else "%+.2f".format(Locale.US, whiteScore / 100.0))
                                                 }
                                                 reviewRows = moves.mapIndexed { index, move ->
@@ -503,7 +505,9 @@ private fun ChessRatingApp() {
                                                         else -> "Грубая ошибка"
                                                     }
                                                     val side = if (index % 2 == 0) "." else "…"
-                                                    MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict)
+                                                    val actualUci = move.replace("-", "").lowercase(Locale.US)
+                                                    val bestAlternative = bestMoves[index].takeIf { it.lowercase(Locale.US) != actualUci }?.uppercase(Locale.US)
+                                                    MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict, bestAlternative)
                                                 }
                                                 reviewProgress = "Готово: проверено ${moves.size} полуходов"
                                             } catch (error: Exception) {
@@ -544,6 +548,7 @@ private fun ChessRatingApp() {
                                 Column(Modifier.weight(1f)) {
                                     Text(row.move, color = Color.White, fontWeight = FontWeight.SemiBold)
                                     Text(row.verdict, color = when (row.verdict) { "Грубая ошибка" -> Color(0xFFFF7777); "Ошибка" -> Color(0xFFFFB36B); "Неточность" -> Color(0xFFFFD66B); else -> Color(0xFF8FCBA2) }, fontSize = 12.sp)
+                                    if (row.bestAlternative != null) Text("Лучше: ${row.bestAlternative}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(row.evaluation, color = Color(0xFFBFD0FF), fontWeight = FontWeight.SemiBold)

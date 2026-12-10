@@ -427,7 +427,7 @@ private fun ChessRatingApp() {
                                         runCatching { engine.analyze(positionFen, targetElo) }.getOrNull()
                                     }
                                     analysisResult = if (result != null) {
-                                        "Лучший ход: ${result.bestMove.uppercase()}\\nОценка: ${result.evaluation} (со стороны хода)\\nГлубина: ${result.depth}"
+                                        "Лучший ход: ${result.bestMove.uppercase()}\nОценка: ${result.evaluation} (со стороны хода)\nГлубина: ${result.depth}"
                                     } else {
                                         "Не удалось получить анализ. Проверь доступность Stockfish в APK."
                                     }

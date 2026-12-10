@@ -533,11 +533,33 @@ private fun ChessRatingApp() {
                         val inaccuracies = reviewRows.count { it.verdict == "Неточность" }
                         val mistakes = reviewRows.count { it.verdict == "Ошибка" }
                         val blunders = reviewRows.count { it.verdict == "Грубая ошибка" }
+                        // WHY: accuracy is a transparent estimate derived from average centipawn loss,
+                        // not an official FIDE or platform rating metric.
+                        val whiteRows = reviewRows.filter { it.ply % 2 == 1 }
+                        val blackRows = reviewRows.filter { it.ply % 2 == 0 }
+                        fun averageLoss(rows: List<MoveReviewRow>): Double =
+                            if (rows.isEmpty()) 0.0 else rows.map { it.loss }.average()
+                        fun estimatedAccuracy(rows: List<MoveReviewRow>): Double =
+                            (100.0 - averageLoss(rows) / 4.0).coerceIn(0.0, 100.0)
+                        val whiteAccuracy = estimatedAccuracy(whiteRows)
+                        val blackAccuracy = estimatedAccuracy(blackRows)
                         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Итоги разбора", color = Color.White, fontWeight = FontWeight.SemiBold)
                                 Text("Неточности: $inaccuracies · Ошибки: $mistakes · Грубые ошибки: $blunders", color = Color(0xFFBFD0FF), fontSize = 13.sp)
-                                Text("Потеря оценки измеряется в пешках относительно предыдущей позиции. Пороговые категории ориентировочные.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("БЕЛЫЕ", color = Color(0xFF9AA2AE), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text("${"%.1f".format(Locale.US, whiteAccuracy)}%", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                        Text("Средняя потеря: ${"%.2f".format(Locale.US, averageLoss(whiteRows) / 100.0)}", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("ЧЁРНЫЕ", color = Color(0xFF9AA2AE), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text("${"%.1f".format(Locale.US, blackAccuracy)}%", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                        Text("Средняя потеря: ${"%.2f".format(Locale.US, averageLoss(blackRows) / 100.0)}", color = Color(0xFF9AA2AE), fontSize = 10.sp)
+                                    }
+                                }
+                                Text("Оценочная точность рассчитана по средней потере в сантипешках (100 − потеря/4). Это учебная метрика, не официальный рейтинг. Пороговые категории ходов ориентировочные.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
                             }
                         }
                     }

@@ -465,6 +465,96 @@ private fun ChessRatingApp() {
                     Text("Оценка Stockfish показывается с точки зрения стороны, которая должна ходить. Это анализ движка, а не гарантия результата партии.", color = Color(0xFF737E8D), fontSize = 11.sp)
                 }
             }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Разбор всей партии", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Stockfish сравнит оценку до и после каждого хода. Анализ выполняется на полной силе движка, глубина 10.", color = Color(0xFF9AA2AE), fontSize = 12.sp)
+                        Button(
+                            onClick = {
+                                if (!reviewBusy && !engineThinking && game.moveCount > 0) {
+                                    val fens = game.positionFens()
+                                    val moves = game.history.toList()
+                                    if (fens.size == moves.size + 1) {
+                                        reviewBusy = true
+                                        engineThinking = true
+                                        reviewRows = emptyList()
+                                        reviewProgress = "Подготовка анализа…"
+                                        scope.launch {
+                                            try {
+                                                val whiteScores = mutableListOf<Int>()
+                                                val evalTexts = mutableListOf<String>()
+                                                fens.forEachIndexed { index, fen ->
+                                                    reviewProgress = "Анализ позиции ${index + 1} из ${fens.size}"
+                                                    val result = withContext(Dispatchers.IO) { engine.analyze(fen, 3000, 10, true) }
+                                                        ?: throw IllegalStateException("Stockfish не вернул оценку позиции ${index + 1}")
+                                                    val sideScore = result.scoreCentipawns
+                                                        ?: result.mateIn?.let { if (it > 0) 10000 else -10000 }
+                                                        ?: throw IllegalStateException("Нет числовой оценки для позиции ${index + 1}")
+                                                    val whiteScore = if (fen.split(" ").getOrNull(1) == "w") sideScore else -sideScore
+                                                    whiteScores.add(whiteScore)
+                                                    evalTexts.add(if (result.mateIn != null) result.evaluation else "%+.2f".format(Locale.US, whiteScore / 100.0))
+                                                }
+                                                reviewRows = moves.mapIndexed { index, move ->
+                                                    val rawLoss = if (index % 2 == 0) whiteScores[index] - whiteScores[index + 1] else whiteScores[index + 1] - whiteScores[index]
+                                                    val loss = rawLoss.coerceAtLeast(0)
+                                                    val verdict = when {
+                                                        loss <= 30 -> "Хороший ход"
+                                                        loss <= 100 -> "Неточность"
+                                                        loss <= 250 -> "Ошибка"
+                                                        else -> "Грубая ошибка"
+                                                    }
+                                                    val side = if (index % 2 == 0) "." else "…"
+                                                    MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict)
+                                                }
+                                                reviewProgress = "Готово: проверено ${moves.size} полуходов"
+                                            } catch (error: Exception) {
+                                                reviewProgress = "Ошибка анализа: ${error.message ?: "неизвестная ошибка"}"
+                                            } finally {
+                                                reviewBusy = false
+                                                engineThinking = false
+                                            }
+                                        }
+                                    } else {
+                                        reviewProgress = "История ходов повреждена: позиции не совпадают с ходами."
+                                    }
+                                }
+                            },
+                            enabled = !reviewBusy && !engineThinking && game.moveCount > 0,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (reviewBusy) "Анализирую партию…" else "Проанализировать всю партию") }
+                        if (reviewProgress.isNotBlank()) Text(reviewProgress, color = Color(0xFF8DAAFF), fontSize = 12.sp)
+                    }
+                }
+                if (reviewRows.isNotEmpty()) {
+                    item {
+                        val inaccuracies = reviewRows.count { it.verdict == "Неточность" }
+                        val mistakes = reviewRows.count { it.verdict == "Ошибка" }
+                        val blunders = reviewRows.count { it.verdict == "Грубая ошибка" }
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Итоги разбора", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Неточности: $inaccuracies · Ошибки: $mistakes · Грубые ошибки: $blunders", color = Color(0xFFBFD0FF), fontSize = 13.sp)
+                                Text("Потеря оценки измеряется в пешках относительно предыдущей позиции. Пороговые категории ориентировочные.", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    items(reviewRows.size) { index ->
+                        val row = reviewRows[index]
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191D23))) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.move, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(row.verdict, color = when (row.verdict) { "Грубая ошибка" -> Color(0xFFFF7777); "Ошибка" -> Color(0xFFFFB36B); "Неточность" -> Color(0xFFFFD66B); else -> Color(0xFF8FCBA2) }, fontSize = 12.sp)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(row.evaluation, color = Color(0xFFBFD0FF), fontWeight = FontWeight.SemiBold)
+                                    Text("Потеря ${"%.2f".format(Locale.US, row.loss / 100.0)}", color = Color(0xFF9AA2AE), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             "Статистика" -> Column(
                 Modifier.fillMaxSize().padding(padding).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)

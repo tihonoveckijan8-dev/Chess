@@ -45,7 +45,7 @@ jobs:
             https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz \
             --output /tmp/stockfish/stockfish.tar.gz
           tar -xzf /tmp/stockfish/stockfish.tar.gz -C /tmp/stockfish
-          ENGINE="$(find /tmp/stockfish -type f -name 'stockfish*' | head -n 1)"
+          ENGINE="$(find /tmp/stockfish -type f -name 'stockfish*' ! -name '*.tar.gz' | head -n 1)"
           test -n "$ENGINE"
           install -m 755 "$ENGINE" app/src/main/jniLibs/arm64-v8a/libstockfish.so
           curl --fail --location --retry 3 \

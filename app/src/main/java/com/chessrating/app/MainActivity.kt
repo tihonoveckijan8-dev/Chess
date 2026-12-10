@@ -1,6 +1,9 @@
 package com.chessrating.app
 
 import android.os.Bundle
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +39,40 @@ import java.util.Locale
 import com.chessrating.app.ui.ChessRatingTheme
 
 private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String, val bestAlternative: String?, val evaluationCp: Int)
+
+private fun encodeReview(startScore: Int, rows: List<MoveReviewRow>): String {
+    val json = JSONObject().put("startScore", startScore).put("rows", JSONArray().apply {
+        rows.forEach { row ->
+            put(JSONObject()
+                .put("ply", row.ply)
+                .put("move", row.move)
+                .put("evaluation", row.evaluation)
+                .put("loss", row.loss)
+                .put("verdict", row.verdict)
+                .put("bestAlternative", row.bestAlternative ?: JSONObject.NULL)
+                .put("evaluationCp", row.evaluationCp))
+        }
+    })
+    return Base64.encodeToString(json.toString().toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
+}
+
+private fun decodeReview(encoded: String): Pair<Int, List<MoveReviewRow>>? = runCatching {
+    val json = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+    val rowsJson = json.getJSONArray("rows")
+    val rows = (0 until rowsJson.length()).map { index ->
+        val row = rowsJson.getJSONObject(index)
+        MoveReviewRow(
+            ply = row.getInt("ply"),
+            move = row.getString("move"),
+            evaluation = row.getString("evaluation"),
+            loss = row.getInt("loss"),
+            verdict = row.getString("verdict"),
+            bestAlternative = row.optString("bestAlternative").takeIf { it.isNotBlank() && it != "null" },
+            evaluationCp = row.getInt("evaluationCp")
+        )
+    }
+    json.getInt("startScore") to rows
+}.getOrNull()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +130,8 @@ private fun ChessRatingApp() {
     val replayGame = remember { ChessGame() }
     var replayEntry by remember { mutableStateOf<String?>(null) }
     var replayMoves by remember { mutableStateOf<List<String>>(emptyList()) }
+    var replayReviewRows by remember { mutableStateOf<List<MoveReviewRow>>(emptyList()) }
+    var replayReviewStartScore by remember { mutableIntStateOf(0) }
     var replayPly by remember { mutableIntStateOf(0) }
     var replayRevision by remember { mutableIntStateOf(0) }
     var resultProcessed by remember { mutableStateOf(game.isFinished) }
@@ -509,7 +548,7 @@ private fun ChessRatingApp() {
                                                     evalTexts.add(if (result.mateIn != null) result.evaluation else "%+.2f".format(Locale.US, whiteScore / 100.0))
                                                 }
                                                 reviewStartScore = whiteScores.first()
-                                                reviewRows = moves.mapIndexed { index, move ->
+                                                                        val completedRows = moves.mapIndexed { index, move ->
                                                     val rawLoss = if (index % 2 == 0) whiteScores[index] - whiteScores[index + 1] else whiteScores[index + 1] - whiteScores[index]
                                                     val loss = rawLoss.coerceAtLeast(0)
                                                     val verdict = when {
@@ -523,7 +562,25 @@ private fun ChessRatingApp() {
                                                     val bestAlternative = bestMoves[index].takeIf { it.lowercase(Locale.US) != actualUci }?.uppercase(Locale.US)
                                                     MoveReviewRow(index + 1, "${index / 2 + 1}$side ${move.replace("-", "–")}", evalTexts[index + 1], loss, verdict, bestAlternative, whiteScores[index + 1])
                                                 }
-                                                reviewProgress = "Готово: проверено ${moves.size} полуходов"
+                                                reviewRows = completedRows
+                                                if (game.isFinished) {
+                                                    val encodedReview = encodeReview(whiteScores.first(), completedRows)
+                                                    val moveKey = moves.joinToString(",")
+                                                    val archiveIndex = gameHistory.indexOfFirst { archived ->
+                                                        archived.split("|", limit = 5).getOrElse(3) { "" } == moveKey
+                                                    }
+                                                    if (archiveIndex >= 0) {
+                                                        val archivedParts = gameHistory[archiveIndex].split("|", limit = 5)
+                                                        val updatedEntry = archivedParts.take(4).joinToString("|") + "|" + encodedReview
+                                                        gameHistory = gameHistory.toMutableList().also { it[archiveIndex] = updatedEntry }
+                                                        prefs.edit().putString("game_history", gameHistory.joinToString("\n")).apply()
+                                                        reviewProgress = "Готово: проверено ${moves.size} полуходов. Разбор сохранён в архиве."
+                                                    } else {
+                                                        reviewProgress = "Анализ завершён, но запись партии в архиве не найдена."
+                                                    }
+                                                } else {
+                                                    reviewProgress = "Готово: проверено ${moves.size} полуходов. Для сохранения завершите партию."
+                                                }
                                             } catch (error: Exception) {
                                                 reviewProgress = "Ошибка анализа: ${error.message ?: "неизвестная ошибка"}"
                                             } finally {
@@ -718,11 +775,14 @@ private fun ChessRatingApp() {
                     Text("Завершённые партии появятся здесь.", color = Color(0xFF9AA2AE))
                 } else {
                     gameHistory.take(10).forEach { entry ->
-                        val parts = entry.split("|", limit = 4)
+                        val parts = entry.split("|", limit = 5)
                         Card(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 replayEntry = entry
                                 replayMoves = parts.getOrElse(3) { "" }.split(",").filter { it.isNotBlank() }
+                                val savedReview = parts.getOrNull(4)?.let(::decodeReview)
+                                replayReviewStartScore = savedReview?.first ?: 0
+                                replayReviewRows = savedReview?.second.orEmpty()
                                 replayPly = replayMoves.size
                                 replayGame.restore(replayMoves, 0)
                                 replayRevision++
@@ -754,7 +814,7 @@ private fun ChessRatingApp() {
     }
 
     if (replayEntry != null) {
-        val replayParts = replayEntry.orEmpty().split("|", limit = 4)
+        val replayParts = replayEntry.orEmpty().split("|", limit = 5)
         AlertDialog(
             onDismissRequest = { replayEntry = null },
             containerColor = Color(0xFF20252D),
@@ -783,6 +843,29 @@ private fun ChessRatingApp() {
                         color = Color(0xFF9AA2AE),
                         fontSize = 12.sp
                     )
+                    if (replayReviewRows.isNotEmpty()) {
+                        val chartValues = listOf(replayReviewStartScore) + replayReviewRows.map { it.evaluationCp }
+                        Text("Сохранённый анализ Stockfish", color = Color(0xFFBFD0FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        EvaluationChart(
+                            values = chartValues,
+                            selectedPly = replayPly.coerceIn(0, chartValues.lastIndex),
+                            onSelectPly = { ply ->
+                                replayPly = ply
+                                replayGame.restore(replayMoves.take(ply), 0)
+                                replayRevision++
+                            }
+                        )
+                        Text(
+                            if (replayPly == 0) "Начальная оценка: ${"%+.2f".format(Locale.US, replayReviewStartScore / 100.0)}"
+                            else replayReviewRows.getOrNull(replayPly - 1)?.let { row ->
+                                "Оценка: ${row.evaluation} · ${row.verdict} · потеря ${"%.2f".format(Locale.US, row.loss / 100.0)}"
+                            } ?: "Оценка позиции недоступна",
+                            color = Color(0xFF9AA2AE),
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        Text("Для этой партии подробный анализ не сохранён.", color = Color(0xFF737E8D), fontSize = 11.sp)
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         OutlinedButton(
                             onClick = {

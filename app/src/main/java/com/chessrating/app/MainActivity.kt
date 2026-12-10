@@ -224,27 +224,6 @@ private fun ChessRatingApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("chess_rating", 0) }
     val scope = rememberCoroutineScope()
-    var exportStatus by remember { mutableStateOf("") }
-    val reviewPdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        if (uri != null) {
-            val reportRows = reviewRows.toList()
-            val reportStartScore = reviewStartScore
-            val reportPlayerRating = myRating
-            val reportOpponentRating = opponentRating
-            scope.launch {
-                exportStatus = "Формирую PDF…"
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        writeReviewPdf(context, uri, reportRows, reportStartScore, reportPlayerRating, reportOpponentRating)
-                    }
-                }
-                exportStatus = if (result.isSuccess) "PDF-отчёт сохранён." else
-                    "Не удалось создать PDF: ${result.exceptionOrNull()?.message ?: "ошибка записи"}"
-            }
-        }
-    }
     val engine = remember(context) { StockfishEngine(context) }
     DisposableEffect(engine) { onDispose { engine.close() } }
     val game = remember {
@@ -275,6 +254,27 @@ private fun ChessRatingApp() {
     var reviewProgress by remember { mutableStateOf("") }
     var reviewRows by remember { mutableStateOf<List<MoveReviewRow>>(emptyList()) }
     var reviewStartScore by remember { mutableIntStateOf(0) }
+    var exportStatus by remember { mutableStateOf("") }
+    val reviewPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            val reportRows = reviewRows.toList()
+            val reportStartScore = reviewStartScore
+            val reportPlayerRating = myRating
+            val reportOpponentRating = opponentRating
+            scope.launch {
+                exportStatus = "Формирую PDF…"
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        writeReviewPdf(context, uri, reportRows, reportStartScore, reportPlayerRating, reportOpponentRating)
+                    }
+                }
+                exportStatus = if (result.isSuccess) "PDF-отчёт сохранён." else
+                    "Не удалось создать PDF: ${result.exceptionOrNull()?.message ?: "ошибка записи"}"
+            }
+        }
+    }
     val reviewReplayGame = remember { ChessGame() }
     var reviewReplayPly by remember { mutableIntStateOf(0) }
     var reviewReplayRevision by remember { mutableIntStateOf(0) }
@@ -293,6 +293,48 @@ private fun ChessRatingApp() {
     var replayReviewStartScore by remember { mutableIntStateOf(0) }
     var replayPly by remember { mutableIntStateOf(0) }
     var replayRevision by remember { mutableIntStateOf(0) }
+    val archivePgnLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-chess-pgn")
+    ) { uri ->
+        if (uri != null) {
+            val archiveParts = replayEntry.orEmpty().split("|", limit = 5)
+            val archivedMoves = replayMoves.toList()
+            val archivedSan = replayGame.pgnSan()
+            val archivedResult = when (archiveParts.getOrElse(1) { "" }) {
+                "Победа" -> "1-0"
+                "Поражение" -> "0-1"
+                "Ничья" -> "1/2-1/2"
+                else -> "*"
+            }
+            val archivedDate = runCatching {
+                val parsed = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).parse(archiveParts.getOrElse(0) { "" })
+                if (parsed != null) SimpleDateFormat("yyyy.MM.dd", Locale.US).format(parsed) else "????.??.??"
+            }.getOrDefault("????.??.??")
+            val pgn = buildString {
+                appendLine("[Event \"Chess Rating Archive\"]")
+                appendLine("[Site \"Local device\"]")
+                appendLine("[Date \"$archivedDate\"]")
+                appendLine("[Round \"-\"]")
+                appendLine("[White \"Player\"]")
+                appendLine("[Black \"Opponent\"]")
+                appendLine("[Result \"$archivedResult\"]")
+                appendLine()
+                append(archivedSan)
+                if (isNotEmpty()) append(" ")
+                append(archivedResult)
+            }
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(pgn.toByteArray(Charsets.UTF_8)) }
+                            ?: throw IllegalStateException("Не удалось открыть файл для записи")
+                    }
+                }
+                exportStatus = if (result.isSuccess) "PGN архивной партии сохранён." else
+                    "Не удалось сохранить PGN: ${result.exceptionOrNull()?.message ?: "ошибка записи"}"
+            }
+        }
+    }
     var resultProcessed by remember { mutableStateOf(game.isFinished) }
     val clockPresets = listOf("1+0", "3+2", "5+0", "10+0", "15+10")
     var clockPreset by remember { mutableStateOf(prefs.getString("clock_preset", "10+0") ?: "10+0") }
@@ -1033,6 +1075,16 @@ private fun ChessRatingApp() {
                         )
                     } else {
                         Text("Для этой партии подробный анализ не сохранён.", color = Color(0xFF737E8D), fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            archivePgnLauncher.launch("ChessRating-archive-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.pgn")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = replayMoves.isNotEmpty()
+                    ) { Text("Экспортировать эту партию в PGN") }
+                    if (exportStatus.isNotBlank()) {
+                        Text(exportStatus, color = Color(0xFF9AA2AE), fontSize = 11.sp)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         OutlinedButton(

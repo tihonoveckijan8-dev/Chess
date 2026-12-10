@@ -11,7 +11,7 @@ import java.io.OutputStreamWriter
  * Minimal UCI bridge for the bundled Stockfish Android executable.
  * Calls are made from Dispatchers.IO; one engine process is reused per activity.
  */
-data class EngineAnalysis(val bestMove: String, val evaluation: String, val depth: Int)
+data class EngineAnalysis(val bestMove: String, val evaluation: String, val depth: Int, val scoreCentipawns: Int? = null, val mateIn: Int? = null)
 
 class StockfishEngine(context: Context) {
     private val binary = File(context.applicationInfo.nativeLibraryDir, "libstockfish.so")
@@ -53,14 +53,17 @@ class StockfishEngine(context: Context) {
 
 
     @Synchronized
-    fun analyze(fen: String, requestedElo: Int): EngineAnalysis? {
+    fun analyze(fen: String, requestedElo: Int, depthLimit: Int = 14, fullStrength: Boolean = false): EngineAnalysis? {
         if (!ensureStarted()) return null
         val input = writer ?: return null
         val output = reader ?: return null
 
         input.write("setoption name Threads value 1\n")
         input.write("setoption name Hash value 64\n")
-        if (requestedElo < 1320) {
+        if (fullStrength) {
+            input.write("setoption name UCI_LimitStrength value false\n")
+            input.write("setoption name Skill Level value 20\n")
+        } else if (requestedElo < 1320) {
             val skill = (((requestedElo.coerceIn(100, 1319) - 100) / 1219.0) * 8.0).toInt()
             input.write("setoption name UCI_LimitStrength value false\n")
             input.write("setoption name Skill Level value $skill\n")
@@ -70,11 +73,13 @@ class StockfishEngine(context: Context) {
             input.write("setoption name UCI_Elo value ${requestedElo.coerceIn(1320, 3000)}\n")
         }
         input.write("position fen $fen\n")
-        input.write("go depth 14\n")
+        input.write("go depth ${depthLimit.coerceIn(8, 18)}\n")
         input.flush()
 
         var depth = 0
         var evaluation = "Оценка не получена"
+        var scoreCentipawns: Int? = null
+        var mateIn: Int? = null
         while (true) {
             val line = output.readLine() ?: return null
             if (line.startsWith("info ")) {
@@ -86,20 +91,25 @@ class StockfishEngine(context: Context) {
                 val scoreIndex = parts.indexOf("score")
                 if (scoreIndex >= 0 && scoreIndex + 2 < parts.size) {
                     val value = parts[scoreIndex + 2].toIntOrNull()
-                    evaluation = when (parts[scoreIndex + 1]) {
-                        "cp" -> value?.let {
-                            val pawns = it / 100.0
-                            " ${if (pawns > 0) "+" else ""}${"%.2f".format(java.util.Locale.US, pawns)}"
-                        } ?: evaluation
-                        "mate" -> value?.let { if (it > 0) "Мат в $it" else "Мат у соперника в ${kotlin.math.abs(it)}" } ?: evaluation
-                        else -> evaluation
+                    when (parts[scoreIndex + 1]) {
+                        "cp" -> if (value != null) {
+                            scoreCentipawns = value
+                            mateIn = null
+                            val pawns = value / 100.0
+                            evaluation = "${if (pawns > 0) "+" else ""}${"%.2f".format(java.util.Locale.US, pawns)}"
+                        }
+                        "mate" -> if (value != null) {
+                            mateIn = value
+                            scoreCentipawns = null
+                            evaluation = if (value > 0) "Мат в $value" else "Мат у соперника в ${kotlin.math.abs(value)}"
+                        }
                     }
                 }
             }
             if (line.startsWith("bestmove ")) {
                 val move = line.substringAfter("bestmove ").substringBefore(' ').trim()
                 if (move.isBlank() || move == "0000") return null
-                return EngineAnalysis(move, evaluation.trim(), depth)
+                return EngineAnalysis(move, evaluation.trim(), depth, scoreCentipawns, mateIn)
             }
         }
     }

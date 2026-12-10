@@ -464,7 +464,6 @@ private fun ChessRatingApp() {
                     }
                     Text("Оценка Stockfish показывается с точки зрения стороны, которая должна ходить. Это анализ движка, а не гарантия результата партии.", color = Color(0xFF737E8D), fontSize = 11.sp)
                 }
-            }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Разбор всей партии", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)

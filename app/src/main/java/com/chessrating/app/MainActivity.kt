@@ -30,6 +30,8 @@ import java.util.Date
 import java.util.Locale
 import com.chessrating.app.ui.ChessRatingTheme
 
+private data class MoveReviewRow(val ply: Int, val move: String, val evaluation: String, val loss: Int, val verdict: String)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +70,9 @@ private fun ChessRatingApp() {
     var engineStatus by remember { mutableStateOf("Stockfish 19 готов к игре") }
     var analysisBusy by remember { mutableStateOf(false) }
     var analysisResult by remember { mutableStateOf<String?>(null) }
+    var reviewBusy by remember { mutableStateOf(false) }
+    var reviewProgress by remember { mutableStateOf("") }
+    var reviewRows by remember { mutableStateOf<List<MoveReviewRow>>(emptyList()) }
     var wins by remember { mutableIntStateOf(prefs.getInt("wins", 0)) }
     var losses by remember { mutableIntStateOf(prefs.getInt("losses", 0)) }
     var draws by remember { mutableIntStateOf(prefs.getInt("draws", 0)) }

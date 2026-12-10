@@ -35,6 +35,15 @@ class ChessGame {
     val isFinished: Boolean
         get() = board.isMated() || board.isStaleMate() || board.isDraw()
 
+    /** Result from White's perspective: 1.0, 0.0, or 0.5. */
+    val whiteScore: Double?
+        get() = when {
+            !isFinished -> null
+            board.isMated() && board.getSideToMove().toString() == "WHITE" -> 0.0
+            board.isMated() -> 1.0
+            else -> 0.5
+        }
+
     fun reset() {
         board = Board()
         history.clear()
